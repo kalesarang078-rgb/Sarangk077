@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neon Space Runner | Qwen Dev Demo</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #050505;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            color: white;
+            user-select: none;
+        }
+        canvas {
+            display: block;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            pointer-events: none; /* Let clicks pass through to canvas when playing */
+        }
+        h1 {
+            font-size: 3rem;
+            margin: 0;
+            text-shadow: 0 0 20px #00ffff;
+            letter-spacing: 5px;
+        }
+        p {
+            font-size: 1.2rem;
+            color: #aaa;
+        }
+        #score-display {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            font-size: 1.5rem;
+            font-weight: bold;
+            pointer-events: none;
+        }
+        .hidden {
+            display: none;
+        }
+        #start-btn {
+            margin-top: 20px;
+            padding: 15px 40px;            font-size: 1.2rem;
+            background: linear-gradient(45deg, #00ffff, #0088ff);
+            border: none;
+            color: white;
+            cursor: pointer;
+            border-radius: 30px;
+            box-shadow: 0 0 15px #00ffff;
+            pointer-events: auto;
+            transition: transform 0.2s;
+        }
+        #start-btn:hover {
+            transform: scale(1.05);
+        }
+    </style>
+</head>
+<body>
+
+    <div id="score-display">Score: 0</div>
+
+    <div id="ui-layer">
+        <h1 id="title">NEON RUNNER</h1>
+        <p id="subtitle">Move mouse to fly. Avoid Red Enemies.</p>
+        <button id="start-btn">START GAME</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const uiLayer = document.getElementById('ui-layer');
+    const startBtn = document.getElementById('start-btn');
+    const title = document.getElementById('title');
+    const subtitle = document.getElementById('subtitle');
+    const scoreDisplay = document.getElementById('score-display');
+
+    // Game State
+    let width, height;
+    let gameRunning = false;
+    let score = 0;
+    let frame = 0;
+    let mouse = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+
+    // Entities
+    let player;
+    let enemies = [];
+    let particles = [];
+    let stars = [];
+
+    // Resize handling    function resize() {
+        width = canvas.width = window.innerWidth;
+        height = canvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    // Input handling
+    window.addEventListener('mousemove', (e) => {
+        mouse.x = e.clientX;
+        mouse.y = e.clientY;
+    });
+    
+    // Touch support for mobile
+    window.addEventListener('touchmove', (e) => {
+        mouse.x = e.touches[0].clientX;
+        mouse.y = e.touches[0].clientY;
+    });
+
+    startBtn.addEventListener('click', startGame);
+
+    // --- CLASSES ---
+
+    class Star {
+        constructor() {
+            this.x = Math.random() * width;
+            this.y = Math.random() * height;
+            this.size = Math.random() * 2;
+            this.speed = Math.random() * 3 + 0.5;
+        }
+        update() {
+            this.y += this.speed;
+            if (this.y > height) {
+                this.y = 0;
+                this.x = Math.random() * width;
+            }
+        }
+        draw() {
+            ctx.fillStyle = `rgba(255, 255, 255, ${Math.random()})`;
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+
+    class Particle {
+        constructor(x, y, color, speed, size) {
+            this.x = x;
+            this.y = y;
+            this.color = color;            this.angle = Math.random() * Math.PI * 2;
+            this.speed = Math.random() * speed;
+            this.vx = Math.cos(this.angle) * this.speed;
+            this.vy = Math.sin(this.angle) * this.speed;
+            this.life = 1.0;
+            this.decay = Math.random() * 0.03 + 0.01;
+            this.size = size;
+        }
+        update() {
+            this.x += this.vx;
+            this.y += this.vy;
+            this.life -= this.decay;
+        }
+        draw() {
+            ctx.save();
+            ctx.globalAlpha = this.life;
+            ctx.fillStyle = this.color;
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+        }
+    }
+
+    class Player {
+        constructor() {
+            this.x = width / 2;
+            this.y = height - 100;
+            this.size = 20;
+            this.trailTimer = 0;
+        }
+        update() {
+            // Smooth follow (Linear Interpolation)
+            this.x += (mouse.x - this.x) * 0.1;
+            this.y += (mouse.y - this.y) * 0.1;
+
+            // Create engine trail
+            this.trailTimer++;
+            if (this.trailTimer % 3 === 0) {
+                particles.push(new Particle(
+                    this.x + (Math.random() - 0.5) * 10, 
+                    this.y + 20, 
+                    '#00ffff', 
+                    2, 
+                    3
+                ));
+            }
+        }
+        draw() {
+            ctx.save();            ctx.translate(this.x, this.y);
+            
+            // Tilt effect based on movement
+            let tilt = (mouse.x - this.x) * 0.05;
+            ctx.rotate(tilt * 0.1);
+
+            // Glow
+            ctx.shadowBlur = 20;
+            ctx.shadowColor = '#00ffff';
+
+            // Ship Body
+            ctx.fillStyle = '#fff';
+            ctx.beginPath();
+            ctx.moveTo(0, -20);
+            ctx.lineTo(15, 20);
+            ctx.lineTo(0, 10); // Indent at bottom
+            ctx.lineTo(-15, 20);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.restore();
+        }
+    }
+
+    class Enemy {
+        constructor() {
+            this.x = Math.random() * width;
+            this.y = -50;
+            this.size = Math.random() * 15 + 15;
+            this.speed = Math.random() * 3 + 2 + (score * 0.005); // Gets faster over time
+            this.rotation = 0;
+            this.rotSpeed = (Math.random() - 0.5) * 0.1;
+        }
+        update() {
+            this.y += this.speed;
+            this.rotation += this.rotSpeed;
+        }
+        draw() {
+            ctx.save();
+            ctx.translate(this.x, this.y);
+            ctx.rotate(this.rotation);
+            
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = '#ff0055';
+            ctx.strokeStyle = '#ff0055';
+            ctx.lineWidth = 3;
+
+            // Draw Diamond Shape
+            ctx.beginPath();
+            ctx.moveTo(0, -this.size);            ctx.lineTo(this.size, 0);
+            ctx.lineTo(0, this.size);
+            ctx.lineTo(-this.size, 0);
+            ctx.closePath();
+            ctx.stroke();
+
+            // Inner core
+            ctx.fillStyle = '#ff0055';
+            ctx.beginPath();
+            ctx.arc(0, 0, this.size/3, 0, Math.PI*2);
+            ctx.fill();
+
+            ctx.restore();
+        }
+    }
+
+    // --- GAME LOGIC ---
+
+    function init() {
+        player = new Player();
+        enemies = [];
+        particles = [];
+        stars = [];
+        score = 0;
+        frame = 0;
+        
+        // Create starfield
+        for(let i=0; i<100; i++) {
+            stars.push(new Star());
+        }
+    }
+
+    function createExplosion(x, y, color) {
+        for (let i = 0; i < 20; i++) {
+            particles.push(new Particle(x, y, color, 5, Math.random() * 4 + 1));
+        }
+    }
+
+    function gameOver() {
+        gameRunning = false;
+        createExplosion(player.x, player.y, '#ffffff');
+        
+        // Shake screen effect
+        canvas.style.transform = 'translate(5px, 5px)';
+        setTimeout(() => canvas.style.transform = 'translate(-5px, -5px)', 50);
+        setTimeout(() => canvas.style.transform = 'none', 100);
+
+        setTimeout(() => {
+            uiLayer.classList.remove('hidden');
+            title.innerText = "GAME OVER";            subtitle.innerText = `Final Score: ${score}`;
+            startBtn.innerText = "TRY AGAIN";
+        }, 500);
+    }
+
+    function startGame() {
+        init();
+        uiLayer.classList.add('hidden');
+        gameRunning = true;
+        loop();
+    }
+
+    function loop() {
+        if (!gameRunning) return;
+
+        // Clear Screen with fade effect for trails
+        ctx.fillStyle = 'rgba(5, 5, 5, 0.3)'; 
+        ctx.fillRect(0, 0, width, height);
+
+        // Update & Draw Stars
+        stars.forEach(star => {
+            star.update();
+            star.draw();
+        });
+
+        // Player Logic
+        player.update();
+        player.draw();
+
+        // Enemy Spawning
+        frame++;
+        if (frame % 40 === 0) { // Spawn rate
+            enemies.push(new Enemy());
+        }
+
+        // Enemy Logic
+        for (let i = enemies.length - 1; i >= 0; i--) {
+            let e = enemies[i];
+            e.update();
+            e.draw();
+
+            // Collision Detection (Circle based)
+            let dx = player.x - e.x;
+            let dy = player.y - e.y;
+            let distance = Math.sqrt(dx*dx + dy*dy);
+
+            if (distance < player.size + e.size - 10) {
+                gameOver();
+            }
+            // Remove off-screen enemies
+            if (e.y > height + 50) {
+                enemies.splice(i, 1);
+                score += 10;
+                scoreDisplay.innerText = "Score: " + score;
+            }
+        }
+
+        // Particle Logic
+        for (let i = particles.length - 1; i >= 0; i--) {
+            let p = particles[i];
+            p.update();
+            p.draw();
+            if (p.life <= 0) {
+                particles.splice(i, 1);
+            }
+        }
+
+        requestAnimationFrame(loop);
+    }
+
+    // Initial render for background
+    init();
+    ctx.fillStyle = '#050505';
+    ctx.fillRect(0, 0, width, height);
+    stars.forEach(star => star.draw());
+
+</script>
+</body>
+</html>
